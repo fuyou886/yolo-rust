@@ -1,0 +1,73 @@
+# GitHub Actions workflow for the aarch64 Android build + module zip.
+# It lives at ci/build.yml because the OAuth token used to push this repo has
+# no `workflow` scope. To enable Actions, copy this file to
+# .github/workflows/build.yml from the GitHub web UI (or push with a token
+# that has the workflow scope).
+name: build-module
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Host unit tests
+        run: cargo test --locked -p yolo-offline -p yolod --lib
+
+      - name: Configure Android NDK toolchain
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
+          echo "NDK=$NDK"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ls "$BIN"/aarch64-linux-android*-clang | head
+          {
+            echo "CC_aarch64_linux_android=$BIN/aarch64-linux-android24-clang"
+            echo "AR_aarch64_linux_android=$BIN/llvm-ar"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android24-clang"
+          } >> "$GITHUB_ENV"
+
+      - name: Build Android binaries
+        run: cargo build --locked --release --target aarch64-linux-android -p yolod -p drvcheck
+
+      - name: Assemble KernelSU/Magisk module
+        run: |
+          set -e
+          STAGE=stage/yolo
+          mkdir -p "$STAGE/bin"
+          cp -a module/. "$STAGE/"
+          cp target/aarch64-linux-android/release/yolod "$STAGE/bin/"
+          cp target/aarch64-linux-android/release/drvcheck "$STAGE/bin/"
+          cp crates/yolo-offline/assets/dawan320.tflite "$STAGE/bin/"
+          chmod 755 "$STAGE"/bin/* "$STAGE"/*.sh
+          chmod 644 "$STAGE"/config.conf "$STAGE"/module.prop "$STAGE"/webroot/index.html
+          (cd "$STAGE" && zip -qr9 "$GITHUB_WORKSPACE/yolo-rust-module.zip" .)
+          unzip -l yolo-rust-module.zip | tail -6
+          sha256sum yolo-rust-module.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yolo-rust-module
+          path: yolo-rust-module.zip
+          retention-days: 30
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view ci-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ci-latest --repo "$GITHUB_REPOSITORY" \
+              --title "yolo-rust module (latest CI)" \
+              --notes "Auto-built from ${{ github.sha }}: yolod + drvcheck (aarch64-linux-android) + dawan320.tflite + module/ (Paradise SDK touch)."
+          gh release upload ci-latest yolo-rust-module.zip --repo "$GITHUB_REPOSITORY" --clobber

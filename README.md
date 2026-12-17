@@ -88,6 +88,35 @@ Verified here: host and aarch64-linux-android `cargo check` are clean;
 touch coordinate mapping). The full 333-op reference test needs
 `cargo test --release -p yolo-offline` (slow on device).
 
+## CI / prebuilt module
+
+`ci/build.yml` is a ready GitHub Actions workflow (NDK r27 + rustup target
+`aarch64-linux-android`, builds `yolod`/`drvcheck`, packs `module/` + model +
+binaries into `yolo-rust-module.zip`, uploads an artifact and refreshes the
+`ci-latest` release). It sits in `ci/` because the OAuth token used to push
+here has no `workflow` scope: copy it to `.github/workflows/build.yml` from
+the GitHub web UI to turn the Actions build on.
+
+Prebuilt module (v1.0.0, built locally with the r27 NDK sysroot + `ld.lld`
+wrapper): https://github.com/fuyou886/yolo-rust/releases/download/v1.0.0/yolo-rust-module.zip
+
+Local build used on this device (x86_64 NDK binaries run under
+`qemu-x86_64-static`, native `ld.lld` 18, NDK `crtbegin_dynamic.o` /
+`crtend_android.o`, `--dynamic-linker=/system/bin/linker64`):
+
+```
+B=android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64
+CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=~/ndkbin/ld.lld \
+RUSTFLAGS="-L native=$B/sysroot/usr/lib/aarch64-linux-android/24 \
+           -L native=$B/lib/clang/18/lib/linux/aarch64" \
+cargo build --release --target aarch64-linux-android -p yolod -p drvcheck
+```
+
+On-device smoke test of the produced binaries: `drvcheck` prints
+`conn=0 alive=0` (no module loaded, exit 1, SDK messages from the static lib)
+and `yolod --check dawan320.tflite` prints
+`capture=screencap backend=rust-cpu dims=320x320 decoded=8/8 elapsed_us=2291803`.
+
 ## hashes
 
 ```
