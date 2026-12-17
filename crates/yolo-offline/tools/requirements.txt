@@ -1,0 +1,4 @@
+numpy==2.3.5
+tflite==2.18.0
+flatbuffers==26.12.11
+ai-edge-litert==2.5.0
